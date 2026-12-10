@@ -1,6 +1,6 @@
 {
   "name": "project-memory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "과제 단위 프로젝트 메모리와 사용자 메모리 — 새 세션·/clear·/compact 뒤에도 과제의 이해·결정·열린 질문과 사용자 선호를 이어 준다",
   "author": { "name": "bhmun" },
   "keywords": ["memory", "project", "context", "hooks"],
@@ -15,6 +15,13 @@
       "type": "directory",
       "title": "사용자 메모리 위치",
       "description": "사용자에 대한 정보(배경·선호·동료 역할)를 둘 폴더. git 을 쓰지 않는 로컬 폴더를 권장. 비워 두면 ~/personal-memory",
+      "required": false
+    },
+    "ask_on_start": {
+      "type": "boolean",
+      "title": "세션 시작 때 과제 묻기",
+      "description": "과제가 정해지지 않은 새 세션에서 기존 과제 · 새 과제 · 과제 없이 중 하나를 고르게 한다. 브랜치가 연결돼 있으면 묻지 않는다",
+      "default": true,
       "required": false
     }
   }

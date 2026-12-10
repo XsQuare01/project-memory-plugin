@@ -25,6 +25,14 @@ export function personalRoot() {
   return resolve(env('PM_ME_ROOT') ?? option('personal_root') ?? saved().personalRoot ?? join(homedir(), 'personal-memory'))
 }
 
+const OFF = new Set(['false', '0', 'off', 'no'])
+
+/** 세션 시작 때 과제를 물을지. 끄기: PM_ASK=off · 플러그인 옵션 ask_on_start=false · 설정 파일 askOnStart: false. */
+export function askOnStart() {
+  const v = env('PM_ASK') ?? option('ask_on_start') ?? saved().askOnStart
+  return !(v === false || OFF.has(String(v ?? '').trim().toLowerCase()))
+}
+
 /** 훅에서 부른다. 플러그인 옵션으로 받은 위치를 설정 파일에 남긴다(바뀐 경우에만 쓴다). */
 export function rememberRoots() {
   const project = option('project_root')

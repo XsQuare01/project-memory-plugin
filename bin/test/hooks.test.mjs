@@ -49,30 +49,73 @@ test('context: 세션 선택이 있으면 그것', () => {
   assert.match(hook(root, 'context', { cwd: repo }).text, /\[프로젝트 메모리\] p2 — 두 번째 과제/)
 })
 
-test('context: 연결 안 된 브랜치지만 그 저장소에 연결이 있으면 한 줄 안내', () => {
+test('context: 과제가 정해지지 않은 새 세션이면 고르게 한다(기존 · 새로 · 없이)', () => {
   const { root, repo } = setup()
   git(repo, 'switch', '-q', '-c', 'feat/b')
   const out = hook(root, 'context', { cwd: repo })
-  assert.match(out.text, /연결 안 됨/)
-  assert.equal(out.text.split('\n').length, 1)
+  assert.match(out.text, /과제가 정해져 있지 않습니다/)
+  assert.match(out.text, /① 기존 과제 \(2개\)/)
+  assert.match(out.text, /- p — 테스트 과제/)
+  assert.match(out.text, /- p2 — 두 번째 과제/)
+  assert.match(out.text, /use <이름> --agent claude --session s1/)
+  assert.match(out.text, /② 새 과제 만들기/)
+  assert.match(out.text, /③ 과제 없이 진행/)
+  const state = readState(root, 'claude', 's1')
+  assert.equal(state.selection, null)
+  assert.ok(state.asked)
 })
 
-test('context: 같은 폴더에서 최근 선택한 프로젝트를 안내만 한다(자동으로 물려주지 않음)', () => {
+test('context: 한 세션에 한 번만 묻는다 — 다시 시작(resume·compact)하면 짧은 안내만', () => {
+  const { root, repo } = setup()
+  git(repo, 'switch', '-q', '-c', 'feat/b')
+  hook(root, 'context', { cwd: repo })
+  const again = hook(root, 'context', { cwd: repo, source: 'compact' })
+  assert.match(again.text, /연결 안 됨/)
+  assert.equal(again.text.split('\n').length, 1)
+  assert.equal(hook(root, 'context', { session: 's2', cwd: tempDir('pm-plain-') }).text.split('\n')[0].includes('정해져 있지 않습니다'), true)
+  assert.equal(hook(root, 'context', { session: 's2', cwd: tempDir('pm-plain-'), source: 'resume' }), null)
+})
+
+test('context: 같은 폴더에서 최근 선택한 프로젝트를 맨 앞에 보이되 자동으로 물려주지 않는다', () => {
   const { root } = setup()
   const folder = tempDir('pm-docs-')
   runPm(['use', 'p2', '--agent', 'claude', '--session', 'before-clear'], { root, cwd: folder })
   const out = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'clear' })
-  assert.match(out.text, /이 폴더에서 최근 선택한 프로젝트: p2/)
-  assert.doesNotMatch(out.text, /직전 세션/)
+  const lines = out.text.split('\n')
+  assert.match(lines[2], /- p2 — 두 번째 과제 \(이 폴더에서 최근 사용\)/)
+  assert.match(lines[3], /- p — 테스트 과제/)
   assert.equal(readState(root, 'claude', 'after-clear').selection, null)
+  const again = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'resume' })
+  assert.match(again.text, /이 폴더에서 최근 선택한 프로젝트: p2/)
+  assert.doesNotMatch(again.text, /직전 세션/)
+})
+
+test('context: 과제가 하나도 없어도 새로 만들기 · 없이 진행을 고르게 한다', () => {
+  const out = hook(makePmRoot(), 'context', { cwd: tempDir('pm-plain-') })
+  assert.match(out.text, /① 기존 과제: 아직 없음/)
+  assert.match(out.text, /② 새 과제 만들기/)
+})
+
+test('context: 묻기를 끄면(PM_ASK=off · 설정 파일) 예전처럼 안내만 한다', () => {
+  const { root, repo } = setup()
+  git(repo, 'switch', '-q', '-c', 'feat/b')
+  const off = hook(root, 'context', { cwd: repo, env: { PM_ASK: 'off' } })
+  assert.match(off.text, /연결 안 됨/)
+  assert.equal(hook(root, 'context', { session: 's3', cwd: tempDir('pm-plain-'), env: { CLAUDE_PLUGIN_OPTION_ASK_ON_START: 'false' } }), null)
+  const config = tempDir('pm-config-')
+  writeFileSync(join(config, 'config.json'), JSON.stringify({ askOnStart: false }))
+  assert.equal(hook(root, 'context', { session: 's4', cwd: tempDir('pm-plain-'), env: { PM_CONFIG_DIR: config } }), null)
+  assert.equal(readState(root, 'claude', 's4').asked, undefined)
 })
 
 test('훅: git 밖·빈 입력·깨진 JSON·없는 폴더는 출력 없이 종료 코드 0', () => {
   const { root } = setup()
-  assert.equal(hook(root, 'context', { cwd: tempDir('pm-plain-') }), null)
+  const env = { PM_ASK: 'off' }
+  assert.equal(hook(root, 'context', { cwd: tempDir('pm-plain-'), env }), null)
   assert.equal(hook(root, 'context', { raw: '' }), null)
   assert.equal(hook(root, 'context', { raw: '{깨짐' }), null)
-  assert.equal(hook(root, 'context', { cwd: 'C:/no/such/folder/here' }), null)
+  assert.equal(hook(root, 'context', { cwd: 'C:/no/such/folder/here', env }), null)
+  assert.match(hook(root, 'context', { session: 's9', cwd: 'C:/no/such/folder/here' }).text, /과제가 정해져 있지 않습니다/)
   assert.equal(hook(root, 'turn', { raw: '' }), null)
 })
 
@@ -138,7 +181,10 @@ test('Claude 훅은 작업 폴더(cd)가 아니라 세션을 시작한 폴더(CL
 test('Codex 훅은 CLAUDE_PROJECT_DIR 을 쓰지 않고 입력의 cwd 로 판정한다', () => {
   const { root, repo } = setup()
   const elsewhere = tempDir('pm-elsewhere-')
-  assert.equal(hook(root, 'context', { cwd: elsewhere, agent: 'codex', session: 'c1', env: { CLAUDE_PROJECT_DIR: repo } }), null)
+  const out = hook(root, 'context', { cwd: elsewhere, agent: 'codex', session: 'c1', env: { CLAUDE_PROJECT_DIR: repo } })
+  assert.doesNotMatch(out.text, /\[프로젝트 메모리\] p —/)
+  assert.match(out.text, /use <이름> --agent codex --session c1/)
+  assert.match(out.text, /project-memory:project 스킬/)
 })
 
 test('에이전트가 다른 폴더로 옮겨 간 뒤에도 checkout 은 훅이 기록한 세션 폴더로 프로젝트를 정한다', () => {
