@@ -54,12 +54,15 @@ test('context: 과제가 정해지지 않은 새 세션이면 고르게 한다(�
   git(repo, 'switch', '-q', '-c', 'feat/b')
   const out = hook(root, 'context', { cwd: repo })
   assert.match(out.text, /과제가 정해져 있지 않습니다/)
-  assert.match(out.text, /① 기존 과제 \(2개\)/)
-  assert.match(out.text, /- p — 테스트 과제/)
-  assert.match(out.text, /- p2 — 두 번째 과제/)
+  assert.match(out.text, /기존 과제 \(2개/)
+  assert.match(out.text, /\d\. p — 테스트 과제/)
+  assert.match(out.text, /\d\. p2 — 두 번째 과제/)
+  assert.match(out.text, /AskUserQuestion/)
+  assert.match(out.text, /화면: 과제 1~2번 · "새 과제 만들기" · "과제 없이 진행"/)
+  assert.doesNotMatch(out.text, /더 보기/)
   assert.match(out.text, /use <이름> --agent claude --session s1/)
-  assert.match(out.text, /② 새 과제 만들기/)
-  assert.match(out.text, /③ 과제 없이 진행/)
+  assert.match(out.text, /새 과제 만들기: \/project-memory:project/)
+  assert.match(out.text, /과제 없이 진행: 아무 명령도/)
   const state = readState(root, 'claude', 's1')
   assert.equal(state.selection, null)
   assert.ok(state.asked)
@@ -81,20 +84,54 @@ test('context: 같은 폴더에서 최근 선택한 프로젝트를 맨 앞에 �
   const folder = tempDir('pm-docs-')
   runPm(['use', 'p2', '--agent', 'claude', '--session', 'before-clear'], { root, cwd: folder })
   const out = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'clear' })
-  const lines = out.text.split('\n')
-  assert.match(lines[1], /AskUserQuestion/)
-  assert.match(lines[3], /- p2 — 두 번째 과제 \(이 폴더에서 최근 사용\)/)
-  assert.match(lines[4], /- p — 테스트 과제/)
+  assert.match(out.text, /1\. p2 — 두 번째 과제 \(이 폴더에서 최근 사용\)\n  2\. p — 테스트 과제/)
   assert.equal(readState(root, 'claude', 'after-clear').selection, null)
   const again = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'resume' })
   assert.match(again.text, /이 폴더에서 최근 선택한 프로젝트: p2/)
   assert.doesNotMatch(again.text, /직전 세션/)
 })
 
+test('context: 과제가 많으면 쪽을 넘기게 하고, 이 저장소의 과제 · 최근에 바뀐 과제를 앞에 둔다', () => {
+  const { root, repo } = setup()
+  const project = (title, repos = '[]') => docs.project.replace('테스트 과제', title).replace('repos: []', `repos: ${repos}`)
+  const commit = (name, doc, date) => {
+    write(root, `projects/${name}/project.md`, doc)
+    git(root, 'add', '-A')
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', name, '--date', date)
+  }
+  const env = process.env.GIT_COMMITTER_DATE
+  try {
+    for (const [name, title, repos, date] of [
+      ['old', '오래된 과제', '[]', '2030-01-01T00:00:00Z'],
+      ['here', '이 저장소 과제', '[github.com/example-org/web-app]', '2030-01-02T00:00:00Z'],
+      ['fresh', '방금 바뀐 과제', '[]', '2030-01-03T00:00:00Z'],
+    ]) {
+      process.env.GIT_COMMITTER_DATE = date
+      commit(name, project(title, repos), date)
+    }
+  } finally {
+    if (env === undefined) delete process.env.GIT_COMMITTER_DATE
+    else process.env.GIT_COMMITTER_DATE = env
+  }
+  git(repo, 'switch', '-q', '-c', 'feat/b')
+  const out = hook(root, 'context', { cwd: repo })
+  const list = out.text.split('\n').filter(l => /^ {2}\d+\. /.test(l)).map(l => l.trim().split(' ')[1])
+  assert.deepEqual(list.slice(0, 3), ['here', 'fresh', 'old'])
+  assert.equal(list.length, 5)
+  assert.match(out.text, /1\. here — 이 저장소 과제 \(이 저장소의 과제\)/)
+  assert.match(out.text, /첫 화면: 과제 1번 · 2번 · "다른 과제 보기" · "과제 없이 진행"/)
+  assert.match(out.text, /다음 화면: 이어지는 과제 2개 · "새 과제 만들기" · "더 보기"/)
+  assert.match(out.text, /이름을 직접 입력하라고 하지 않는다/)
+  const codex = hook(root, 'context', { cwd: repo, agent: 'codex', session: 'c2' })
+  assert.match(codex.text, /번호로 답하게 한다/)
+  assert.doesNotMatch(codex.text, /AskUserQuestion/)
+  assert.ok(codex.text.length <= 3000)
+})
+
 test('context: 과제가 하나도 없어도 새로 만들기 · 없이 진행을 고르게 한다', () => {
   const out = hook(makePmRoot(), 'context', { cwd: tempDir('pm-plain-') })
-  assert.match(out.text, /① 기존 과제: 아직 없음/)
-  assert.match(out.text, /② 새 과제 만들기/)
+  assert.match(out.text, /기존 과제: 아직 없음/)
+  assert.match(out.text, /화면: "새 과제 만들기" · "과제 없이 진행"/)
 })
 
 test('context: 묻기를 끄면(PM_ASK=off · 설정 파일) 예전처럼 안내만 한다', () => {

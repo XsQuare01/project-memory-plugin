@@ -45,7 +45,8 @@ codex plugin add project-memory@project-memory
 | 정해진 과제가 없다 | 첫 요청 때 에이전트가 한 번 묻는다: 기존 과제 중 하나 · 새 과제 만들기 · 과제 없이 진행 |
 
 - 한 세션에 한 번만 묻는다. "과제 없이"를 고르면 그 세션에서는 다시 묻지 않는다.
-- 같은 폴더에서 최근에 쓴 과제는 목록 맨 앞에 보이지만 자동으로 물려주지는 않는다.
+- Claude Code 에서는 화살표로 고르는 목록이 뜬다. 한 화면에 4개까지라 과제가 3개 이상이면 "다른 과제 보기" · "더 보기"로 쪽을 넘긴다. 이름을 직접 입력하지 않는다.
+- 순서: 이 폴더에서 최근에 쓴 과제 → 이 저장소의 과제(`pm new --repo`) → 최근에 바뀐 순. 자동으로 물려주지는 않는다.
 - 끄기: Claude Code 는 플러그인 옵션 `ask_on_start`, Codex 는 `~/.project-memory/config.json` 에 `"askOnStart": false`. 환경 변수 `PM_ASK=off` 는 둘 다에 듣는다.
 
 규칙: [policy.md](policy.md)
