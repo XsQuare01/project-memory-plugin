@@ -82,8 +82,9 @@ test('context: 같은 폴더에서 최근 선택한 프로젝트를 맨 앞에 �
   runPm(['use', 'p2', '--agent', 'claude', '--session', 'before-clear'], { root, cwd: folder })
   const out = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'clear' })
   const lines = out.text.split('\n')
-  assert.match(lines[2], /- p2 — 두 번째 과제 \(이 폴더에서 최근 사용\)/)
-  assert.match(lines[3], /- p — 테스트 과제/)
+  assert.match(lines[1], /AskUserQuestion/)
+  assert.match(lines[3], /- p2 — 두 번째 과제 \(이 폴더에서 최근 사용\)/)
+  assert.match(lines[4], /- p — 테스트 과제/)
   assert.equal(readState(root, 'claude', 'after-clear').selection, null)
   const again = hook(root, 'context', { session: 'after-clear', cwd: folder, source: 'resume' })
   assert.match(again.text, /이 폴더에서 최근 선택한 프로젝트: p2/)
@@ -185,6 +186,7 @@ test('Codex 훅은 CLAUDE_PROJECT_DIR 을 쓰지 않고 입력의 cwd 로 판정
   assert.doesNotMatch(out.text, /\[프로젝트 메모리\] p —/)
   assert.match(out.text, /use <이름> --agent codex --session c1/)
   assert.match(out.text, /project-memory:project 스킬/)
+  assert.doesNotMatch(out.text, /AskUserQuestion/)
 })
 
 test('에이전트가 다른 폴더로 옮겨 간 뒤에도 checkout 은 훅이 기록한 세션 폴더로 프로젝트를 정한다', () => {

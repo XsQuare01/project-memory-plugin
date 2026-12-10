@@ -131,6 +131,11 @@ export function contextFor(root, { agent, session, cwd, cap = CAPS[agent] ?? 600
 }
 
 const CHOOSER_MAX = 12
+// Claude Code 의 AskUserQuestion 은 화살표로 고르는 목록을 띄운다(선택지 2~4개 + 직접 입력).
+const ASK_HOW = {
+  claude: '묻는 법: 글로 묻지 말고 AskUserQuestion 도구로 화살표 선택 목록을 띄운다. 선택지는 아래 목록의 앞에서부터 기존 과제 최대 2개, "새 과제 만들기", "과제 없이 진행" 순서. 과제가 더 있으면 질문에 "다른 과제는 직접 입력"이라고 적는다(직접 입력 칸에 이름을 쓰면 그 과제).',
+  codex: '묻는 법: 선택 질문 도구가 있으면 그것으로, 없으면 번호를 붙인 목록으로 묻는다.',
+}
 
 /** 세션 시작 때 과제를 고르게 하는 글. 에이전트가 사용자에게 한 번 묻는다. 자동으로 물려주지는 않는다. */
 function chooserFor(root, pin, { agent, session, recent }) {
@@ -144,7 +149,8 @@ function chooserFor(root, pin, { agent, session, recent }) {
   })
   const use = `node ${PM_PATH} use <이름> --agent ${agent} --session ${session}`
   return [
-    '[프로젝트 메모리] 이 세션에 과제가 정해져 있지 않습니다. 사용자의 첫 요청을 처리하기 전에 어느 과제로 일할지 한 번 묻는다(선택 질문 도구가 있으면 그것으로).',
+    '[프로젝트 메모리] 이 세션에 과제가 정해져 있지 않습니다. 사용자의 첫 요청을 처리하기 전에 어느 과제로 일할지 한 번 묻는다.',
+    ASK_HOW[agent] ?? ASK_HOW.codex,
     names.length ? `① 기존 과제 (${names.length}개):` : '① 기존 과제: 아직 없음',
     ...shown,
     ...(order.length > shown.length ? [`  - … 외 ${order.length - shown.length}개`] : []),
