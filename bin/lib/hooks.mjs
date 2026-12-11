@@ -4,7 +4,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { git, gitText } from './git.mjs'
-import { pinHead, readProject, revisionOf, readBlobs } from './snapshot.mjs'
+import { pinHead, readProject, revisionOf, readBlobs, listProjects } from './snapshot.mjs'
 import { composeInjection, personalBlocks, oneLine, PERSONAL_HEADER } from './inject.mjs'
 import { parseDoc, docKind } from './frontmatter.mjs'
 import { repoInfo } from './repo.mjs'
@@ -12,6 +12,7 @@ import { resolveProject } from './resolve.mjs'
 import { readState, updateState, recentSelectionInCwd } from './session.mjs'
 import { meRoot, readItems, readTombstones } from './me-store.mjs'
 import { localToday } from './apply.mjs'
+import { askOnStart } from './roots.mjs'
 
 export const CAPS = { claude: 6000, codex: 3000 }
 export const PM_PATH = fileURLToPath(new URL('../pm.mjs', import.meta.url)).replace(/\\/g, '/')
@@ -112,14 +113,89 @@ export function contextFor(root, { agent, session, cwd, cap = CAPS[agent] ?? 600
     }
   }
   const recent = cwd ? recentSelectionInCwd(root, { agent, cwd, exclude: session }) : null
-  const hint = recent
-    ? `[프로젝트 메모리] 이 폴더에서 최근 선택한 프로젝트: ${recent} — 이어 쓰려면 ${skillOf(agent)} use ${recent} (또는 node ${PM_PATH} use ${recent} --agent ${agent} --session ${session})`
-    : repo && Object.keys(repo.links).length
-      ? `[프로젝트 메모리] 이 브랜치는 연결 안 됨 — pm link <이름> 또는 pm use <이름> (명령: ${pmCmd(agent, session)})`
-      : null
+  // 과제가 정해지지 않은 세션: 한 세션에 한 번, 고르게 한다(기존 · 새로 · 없이). 물은 뒤에는 짧은 안내만.
+  const ask = askOnStart() && !readState(root, agent, session).asked
+  const hint = ask
+    ? chooserFor(root, pin, { agent, session, recent, repo })
+    : recent
+      ? `[프로젝트 메모리] 이 폴더에서 최근 선택한 프로젝트: ${recent} — 이어 쓰려면 ${skillOf(agent)} use ${recent} (또는 node ${PM_PATH} use ${recent} --agent ${agent} --session ${session})`
+      : repo && Object.keys(repo.links).length
+        ? `[프로젝트 메모리] 이 브랜치는 연결 안 됨 — pm link <이름> 또는 pm use <이름> (명령: ${pmCmd(agent, session)})`
+        : null
   const p = personalOnly(items, cap - (hint ? hint.length + 1 : 0))
-  remember(root, { agent, session, cwd }, { last_injected: null, me_seen: p.seen, me_delivered: deliveredMap(p.delivered) })
+  remember(root, { agent, session, cwd }, {
+    last_injected: null, me_seen: p.seen, me_delivered: deliveredMap(p.delivered),
+    ...(ask ? { asked: new Date().toISOString() } : {}),
+  })
   return [p.text, hint].filter(Boolean).join('\n') || null
+}
+
+const CHOOSER_TITLED = 20
+const CHOOSER_NAMES = 60
+// Claude Code 의 AskUserQuestion 은 화살표로 고르는 목록을 띄운다. 한 화면의 선택지는 4개까지라 쪽을 넘긴다.
+// 이름을 손으로 치게 하지 않는다(오타). 화면 구성을 여기서 정해 주어 에이전트가 번호만 따라가게 한다.
+const ASK_HOW = {
+  claude: n => [
+    '묻는 법: 글로 묻지 말고 AskUserQuestion 도구로 화살표 선택 목록을 띄운다(선택지 이름 = 과제 이름, 설명 = 제목). 이름을 직접 입력하라고 하지 않는다.',
+    ...(n <= 2
+      ? [`- 화면: ${n ? `과제 1~${n}번 · ` : ''}"새 과제 만들기" · "과제 없이 진행"`]
+      : [
+          '- 첫 화면: 과제 1번 · 2번 · "다른 과제 보기" · "과제 없이 진행"',
+          '- "다른 과제 보기"나 "더 보기"를 고르면 다음 화면: 이어지는 과제 2개 · "새 과제 만들기" · "더 보기". 남은 과제가 3개 이하면 마지막 화면: 남은 과제 전부 · "새 과제 만들기"',
+        ]),
+  ],
+  codex: () => ['묻는 법: 선택 질문 도구가 있으면 그것으로 목록을 띄우고, 없으면 아래 번호로 답하게 한다(이름을 치게 하지 않는다). 과제가 많으면 한 번에 5개씩 보이고 "더 보기"를 둔다.'],
+}
+
+/** 과제마다 마지막으로 바뀐 시각(초). 최근 커밋 500개까지만 본다. */
+function lastChanged(root, pin) {
+  const at = new Map()
+  if (!pin) return at
+  const r = git(root, ['log', '-n', '500', '--format=%x00%ct', '--name-only', pin, '--', 'projects'], { allowFail: true })
+  if (r.status !== 0) return at
+  for (const chunk of r.stdout.toString('utf8').split('\0').slice(1)) {
+    const [time, ...paths] = chunk.split('\n').filter(Boolean)
+    for (const path of paths) {
+      const name = path.split('/')[1]
+      if (name && !at.has(name)) at.set(name, Number(time))
+    }
+  }
+  return at
+}
+
+/**
+ * 세션 시작 때 과제를 고르게 하는 글. 에이전트가 사용자에게 한 번 묻는다. 자동으로 물려주지는 않는다.
+ * 순서: 이 폴더에서 최근 쓴 과제 → 이 저장소의 과제(project.md 의 repos) → 최근에 바뀐 순.
+ */
+function chooserFor(root, pin, { agent, session, recent, repo }) {
+  const names = listProjects(root, pin)
+  const blobs = readBlobs(root, pin, names.map(n => `projects/${n}/project.md`))
+  const info = new Map(names.map(n => {
+    const blob = blobs.get(`projects/${n}/project.md`)
+    const data = blob ? parseDoc(blob).data ?? {} : {}
+    return [n, { title: oneLine(data.title ?? '', 50), here: Boolean(repo?.id) && Array.isArray(data.repos) && data.repos.includes(repo.id) }]
+  }))
+  const changed = lastChanged(root, pin)
+  const rank = n => (n === recent ? 0 : info.get(n).here ? 1 : 2)
+  const order = [...names].sort((a, b) => rank(a) - rank(b) || (changed.get(b) ?? 0) - (changed.get(a) ?? 0) || a.localeCompare(b))
+  const line = (n, i) => {
+    const { title, here } = info.get(n)
+    const why = n === recent ? ' (이 폴더에서 최근 사용)' : here ? ' (이 저장소의 과제)' : ''
+    return `  ${i + 1}. ${n}${i < CHOOSER_TITLED && title ? ` — ${title}` : ''}${why}`
+  }
+  const shown = order.slice(0, CHOOSER_NAMES).map(line)
+  const use = `node ${PM_PATH} use <이름> --agent ${agent} --session ${session}`
+  return [
+    '[프로젝트 메모리] 이 세션에 과제가 정해져 있지 않습니다. 사용자의 첫 요청을 처리하기 전에 어느 과제로 일할지 한 번 묻는다.',
+    ...(ASK_HOW[agent] ?? ASK_HOW.codex)(names.length),
+    names.length ? `기존 과제 (${names.length}개, 쓸 법한 순서):` : '기존 과제: 아직 없음',
+    ...shown,
+    ...(order.length > shown.length ? [`  … 외 ${order.length - shown.length}개(오래된 것) — 사용자가 찾으면 ${join(root, 'projects')} 의 폴더 이름을 본다`] : []),
+    `고른 뒤 — 기존 과제: ${use} → node ${PM_PATH} toc <이름> 으로 목차를 읽고 요청을 처리한다(전체 문맥은 다음 메시지부터 들어간다).`,
+    `         새 과제 만들기: ${skillOf(agent)} 의 "새 과제" 절차를 따른다.`,
+    '         과제 없이 진행: 아무 명령도 하지 않는다. 이 세션에서는 다시 묻지 않는다.',
+    '사용자에게 물을 수 없는 실행(비대화)이면 묻지 않고 과제 없이 진행한다. 사용자가 이미 과제를 말했으면 묻지 않고 그것을 쓴다.',
+  ].join('\n')
 }
 
 /** from..pin 사이 그 프로젝트를 바꾼 커밋 중, 이 세션(같은 Agent·Session 꼬리표)이 아닌 것. 범위를 못 읽으면 null. */

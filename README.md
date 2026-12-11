@@ -15,6 +15,7 @@
 |---|---|---|
 | `project_root` | 과제 기록(git 저장소). 빈 폴더면 첫 기록 때 준비된다 | `~/project-memory` |
 | `personal_root` | 사용자 메모리(로컬 폴더 권장) | `~/personal-memory` |
+| `ask_on_start` | 과제가 정해지지 않은 새 세션에서 과제를 고르게 할지 | 켜짐 |
 
 플러그인 이전의 수동 설치가 있으면 걷어 낸다: `node bin/pm.mjs install claude --remove`
 
@@ -35,6 +36,18 @@ codex plugin add project-memory@project-memory
 |---|---|
 | Claude Code | `/project-memory:project` — `link`, `use`, `new`, `status`, `save`, `view`, `me` |
 | Codex | `project-memory:project` 스킬(`/skills` 또는 말로 요청) — 하위 명령은 같다 |
+
+### 세션을 시작하면
+
+| 상황 | 동작 |
+|---|---|
+| 브랜치가 과제에 연결돼 있다(`link`) | 묻지 않고 그 과제의 문맥을 넣는다 |
+| 정해진 과제가 없다 | 첫 요청 때 에이전트가 한 번 묻는다: 기존 과제 중 하나 · 새 과제 만들기 · 과제 없이 진행 |
+
+- 한 세션에 한 번만 묻는다. "과제 없이"를 고르면 그 세션에서는 다시 묻지 않는다.
+- Claude Code 에서는 화살표로 고르는 목록이 뜬다. 한 화면에 4개까지라 과제가 3개 이상이면 "다른 과제 보기" · "더 보기"로 쪽을 넘긴다. 이름을 직접 입력하지 않는다.
+- 순서: 이 폴더에서 최근에 쓴 과제 → 이 저장소의 과제(`pm new --repo`) → 최근에 바뀐 순. 자동으로 물려주지는 않는다.
+- 끄기: Claude Code 는 플러그인 옵션 `ask_on_start`, Codex 는 `~/.project-memory/config.json` 에 `"askOnStart": false`. 환경 변수 `PM_ASK=off` 는 둘 다에 듣는다.
 
 규칙: [policy.md](policy.md)
 
